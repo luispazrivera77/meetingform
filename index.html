@@ -1,0 +1,464 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Search, Plus, Edit2, Trash2, Download, Calendar, Users, FileText, Clock, X, Save, Copy, CheckCircle } from 'lucide-react';
+
+const MeetingMinutesApp = () => {
+  const [meetings, setMeetings] = useState([]);
+  const [currentView, setCurrentView] = useState('list');
+  const [selectedMeeting, setSelectedMeeting] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [notification, setNotification] = useState('');
+
+  const templates = [
+    { name: 'Reunión General', topics: ['Bienvenida', 'Revisión de objetivos', 'Asuntos pendientes', 'Próximos pasos'] },
+    { name: 'Reunión de Proyecto', topics: ['Estado del proyecto', 'Bloqueadores', 'Riesgos', 'Tareas asignadas'] },
+    { name: 'Reunión Semanal', topics: ['Logros de la semana', 'Objetivos próxima semana', 'Problemas y soluciones'] },
+    { name: 'Reunión de Planificación', topics: ['Objetivos', 'Recursos necesarios', 'Timeline', 'Responsables'] }
+  ];
+
+  const [editingMeeting, setEditingMeeting] = useState({
+    title: '',
+    date: new Date().toISOString().split('T')[0],
+    time: new Date().toTimeString().slice(0, 5),
+    minuteTaker: '',
+    attendees: '',
+    topics: [{ title: '', content: '', decisions: '', actions: '' }]
+  });
+
+  useEffect(() => {
+    loadMeetings();
+  }, []);
+
+  const loadMeetings = async () => {
+    try {
+      const keys = await window.storage.list('meeting:');
+      if (keys && keys.keys) {
+        const loadedMeetings = await Promise.all(
+          keys.keys.map(async (key) => {
+            try {
+              const result = await window.storage.get(key);
+              return result ? JSON.parse(result.value) : null;
+            } catch {
+              return null;
+            }
+          })
+        );
+        setMeetings(loadedMeetings.filter(m => m !== null));
+      }
+    } catch (error) {
+      console.log('No hay reuniones guardadas todavía');
+    }
+  };
+
+  const saveMeeting = async () => {
+    const meeting = {
+      ...editingMeeting,
+      id: editingMeeting.id || `meeting_${Date.now()}`,
+      createdAt: editingMeeting.createdAt || new Date().toISOString()
+    };
+
+    try {
+      await window.storage.set(`meeting:${meeting.id}`, JSON.stringify(meeting));
+      await loadMeetings();
+      showNotification('Reunión guardada correctamente');
+      setCurrentView('list');
+      resetForm();
+    } catch (error) {
+      showNotification('Error al guardar la reunión');
+    }
+  };
+
+  const deleteMeeting = async (id) => {
+    if (confirm('¿Estás seguro de eliminar esta reunión?')) {
+      try {
+        await window.storage.delete(`meeting:${id}`);
+        await loadMeetings();
+        showNotification('Reunión eliminada');
+      } catch (error) {
+        showNotification('Error al eliminar la reunión');
+      }
+    }
+  };
+
+  const exportMeeting = (meeting) => {
+    let content = `ACTA DE REUNIÓN\n\n`;
+    content += `Título: ${meeting.title}\n`;
+    content += `Fecha: ${meeting.date} ${meeting.time}\n`;
+    content += `Secretario: ${meeting.minuteTaker}\n`;
+    content += `Asistentes: ${meeting.attendees}\n\n`;
+    
+    meeting.topics.forEach((topic, index) => {
+      content += `\n${index + 1}. ${topic.title}\n`;
+      if (topic.content) content += `   Discusión: ${topic.content}\n`;
+      if (topic.decisions) content += `   Decisiones: ${topic.decisions}\n`;
+      if (topic.actions) content += `   Acciones: ${topic.actions}\n`;
+    });
+
+    const blob = new Blob([content], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `acta_${meeting.title.replace(/\s/g, '_')}_${meeting.date}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showNotification('Acta exportada correctamente');
+  };
+
+  const duplicateMeeting = (meeting) => {
+    setEditingMeeting({
+      ...meeting,
+      id: null,
+      title: `${meeting.title} (copia)`,
+      date: new Date().toISOString().split('T')[0],
+      time: new Date().toTimeString().slice(0, 5)
+    });
+    setCurrentView('edit');
+  };
+
+  const applyTemplate = (template) => {
+    setEditingMeeting({
+      ...editingMeeting,
+      topics: template.topics.map(title => ({ title, content: '', decisions: '', actions: '' }))
+    });
+    setShowTemplates(false);
+    showNotification(`Plantilla "${template.name}" aplicada`);
+  };
+
+  const addTopic = () => {
+    setEditingMeeting({
+      ...editingMeeting,
+      topics: [...editingMeeting.topics, { title: '', content: '', decisions: '', actions: '' }]
+    });
+  };
+
+  const removeTopic = (index) => {
+    const newTopics = editingMeeting.topics.filter((_, i) => i !== index);
+    setEditingMeeting({ ...editingMeeting, topics: newTopics });
+  };
+
+  const updateTopic = (index, field, value) => {
+    const newTopics = [...editingMeeting.topics];
+    newTopics[index][field] = value;
+    setEditingMeeting({ ...editingMeeting, topics: newTopics });
+  };
+
+  const resetForm = () => {
+    setEditingMeeting({
+      title: '',
+      date: new Date().toISOString().split('T')[0],
+      time: new Date().toTimeString().slice(0, 5),
+      minuteTaker: '',
+      attendees: '',
+      topics: [{ title: '', content: '', decisions: '', actions: '' }]
+    });
+  };
+
+  const showNotification = (message) => {
+    setNotification(message);
+    setTimeout(() => setNotification(''), 3000);
+  };
+
+  const filteredMeetings = meetings.filter(m =>
+    m.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    m.attendees.toLowerCase().includes(searchTerm.toLowerCase())
+  );
+
+  if (currentView === 'edit') {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-4">
+        <div className="max-w-5xl mx-auto">
+          <div className="bg-white rounded-lg shadow-xl p-6">
+            <div className="flex justify-between items-center mb-6">
+              <h1 className="text-3xl font-bold text-gray-800">
+                {editingMeeting.id ? 'Editar Reunión' : 'Nueva Reunión'}
+              </h1>
+              <button
+                onClick={() => { setCurrentView('list'); resetForm(); }}
+                className="text-gray-500 hover:text-gray-700"
+              >
+                <X size={24} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Título</label>
+                <input
+                  type="text"
+                  value={editingMeeting.title}
+                  onChange={(e) => setEditingMeeting({ ...editingMeeting, title: e.target.value })}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  placeholder="Título de la reunión"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Fecha</label>
+                  <input
+                    type="date"
+                    value={editingMeeting.date}
+                    onChange={(e) => setEditingMeeting({ ...editingMeeting, date: e.target.value })}
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Hora</label>
+                  <input
+                    type="time"
+                    value={editingMeeting.time}
+                    onChange={(e) => setEditingMeeting({ ...editingMeeting, time: e.target.value })}
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Secretario</label>
+                <input
+                  type="text"
+                  value={editingMeeting.minuteTaker}
+                  onChange={(e) => setEditingMeeting({ ...editingMeeting, minuteTaker: e.target.value })}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  placeholder="Nombre del secretario"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Asistentes</label>
+                <input
+                  type="text"
+                  value={editingMeeting.attendees}
+                  onChange={(e) => setEditingMeeting({ ...editingMeeting, attendees: e.target.value })}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  placeholder="Nombres separados por comas"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-between items-center mb-4">
+              <h2 className="text-xl font-semibold text-gray-800">Temas de la Reunión</h2>
+              <button
+                onClick={() => setShowTemplates(!showTemplates)}
+                className="px-4 py-2 bg-purple-500 text-white rounded-lg hover:bg-purple-600 transition"
+              >
+                Usar Plantilla
+              </button>
+            </div>
+
+            {showTemplates && (
+              <div className="mb-6 p-4 bg-purple-50 rounded-lg border border-purple-200">
+                <h3 className="font-medium mb-3">Selecciona una plantilla:</h3>
+                <div className="grid grid-cols-2 gap-2">
+                  {templates.map((template, idx) => (
+                    <button
+                      key={idx}
+                      onClick={() => applyTemplate(template)}
+                      className="px-4 py-2 bg-white border border-purple-300 rounded-lg hover:bg-purple-100 transition text-left"
+                    >
+                      {template.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-6">
+              {editingMeeting.topics.map((topic, index) => (
+                <div key={index} className="p-4 bg-gray-50 rounded-lg border border-gray-200">
+                  <div className="flex justify-between items-center mb-3">
+                    <input
+                      type="text"
+                      value={topic.title}
+                      onChange={(e) => updateTopic(index, 'title', e.target.value)}
+                      className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent font-medium"
+                      placeholder={`Tema ${index + 1}`}
+                    />
+                    <button
+                      onClick={() => removeTopic(index)}
+                      className="ml-2 text-red-500 hover:text-red-700"
+                    >
+                      <Trash2 size={20} />
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    <textarea
+                      value={topic.content}
+                      onChange={(e) => updateTopic(index, 'content', e.target.value)}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      placeholder="Discusión / Notas..."
+                      rows="3"
+                    />
+                    <textarea
+                      value={topic.decisions}
+                      onChange={(e) => updateTopic(index, 'decisions', e.target.value)}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      placeholder="Decisiones tomadas..."
+                      rows="2"
+                    />
+                    <textarea
+                      value={topic.actions}
+                      onChange={(e) => updateTopic(index, 'actions', e.target.value)}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      placeholder="Acciones / Tareas pendientes..."
+                      rows="2"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <button
+              onClick={addTopic}
+              className="mt-4 w-full px-4 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition flex items-center justify-center gap-2"
+            >
+              <Plus size={20} />
+              Agregar Tema
+            </button>
+
+            <div className="mt-6 flex gap-3">
+              <button
+                onClick={saveMeeting}
+                className="flex-1 px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition flex items-center justify-center gap-2 font-medium"
+              >
+                <Save size={20} />
+                Guardar Reunión
+              </button>
+              <button
+                onClick={() => { setCurrentView('list'); resetForm(); }}
+                className="px-6 py-3 bg-gray-300 text-gray-700 rounded-lg hover:bg-gray-400 transition"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {notification && (
+          <div className="fixed bottom-4 right-4 bg-green-500 text-white px-6 py-3 rounded-lg shadow-lg flex items-center gap-2">
+            <CheckCircle size={20} />
+            {notification}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-4">
+      <div className="max-w-6xl mx-auto">
+        <div className="bg-white rounded-lg shadow-xl p-6 mb-6">
+          <div className="flex flex-col md:flex-row justify-between items-center gap-4 mb-6">
+            <h1 className="text-3xl font-bold text-gray-800 flex items-center gap-2">
+              <FileText className="text-blue-600" />
+              Sistema de Actas de Reuniones
+            </h1>
+            <button
+              onClick={() => setCurrentView('edit')}
+              className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition flex items-center gap-2 font-medium"
+            >
+              <Plus size={20} />
+              Nueva Reunión
+            </button>
+          </div>
+
+          <div className="relative">
+            <Search className="absolute left-3 top-3 text-gray-400" size={20} />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Buscar reuniones por título o asistentes..."
+              className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            />
+          </div>
+        </div>
+
+        {filteredMeetings.length === 0 ? (
+          <div className="bg-white rounded-lg shadow-xl p-12 text-center">
+            <FileText size={64} className="mx-auto text-gray-300 mb-4" />
+            <h2 className="text-2xl font-semibold text-gray-600 mb-2">
+              {searchTerm ? 'No se encontraron reuniones' : 'No hay reuniones todavía'}
+            </h2>
+            <p className="text-gray-500 mb-6">
+              {searchTerm ? 'Intenta con otros términos de búsqueda' : 'Comienza creando tu primera acta de reunión'}
+            </p>
+            {!searchTerm && (
+              <button
+                onClick={() => setCurrentView('edit')}
+                className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition"
+              >
+                Crear Primera Reunión
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {filteredMeetings.map((meeting) => (
+              <div key={meeting.id} className="bg-white rounded-lg shadow-lg hover:shadow-xl transition p-6">
+                <h3 className="text-xl font-bold text-gray-800 mb-3">{meeting.title}</h3>
+                
+                <div className="space-y-2 mb-4 text-sm text-gray-600">
+                  <div className="flex items-center gap-2">
+                    <Calendar size={16} className="text-blue-500" />
+                    {meeting.date} {meeting.time}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Clock size={16} className="text-green-500" />
+                    {meeting.minuteTaker}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Users size={16} className="text-purple-500" />
+                    {meeting.attendees.split(',').length} asistentes
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => {
+                      setEditingMeeting(meeting);
+                      setCurrentView('edit');
+                    }}
+                    className="flex-1 px-3 py-2 bg-blue-100 text-blue-700 rounded-lg hover:bg-blue-200 transition flex items-center justify-center gap-1"
+                  >
+                    <Edit2 size={16} />
+                    Editar
+                  </button>
+                  <button
+                    onClick={() => exportMeeting(meeting)}
+                    className="flex-1 px-3 py-2 bg-green-100 text-green-700 rounded-lg hover:bg-green-200 transition flex items-center justify-center gap-1"
+                  >
+                    <Download size={16} />
+                    Exportar
+                  </button>
+                  <button
+                    onClick={() => duplicateMeeting(meeting)}
+                    className="px-3 py-2 bg-purple-100 text-purple-700 rounded-lg hover:bg-purple-200 transition"
+                  >
+                    <Copy size={16} />
+                  </button>
+                  <button
+                    onClick={() => deleteMeeting(meeting.id)}
+                    className="px-3 py-2 bg-red-100 text-red-700 rounded-lg hover:bg-red-200 transition"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {notification && (
+        <div className="fixed bottom-4 right-4 bg-green-500 text-white px-6 py-3 rounded-lg shadow-lg flex items-center gap-2">
+          <CheckCircle size={20} />
+          {notification}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default MeetingMinutesApp;
